@@ -52,6 +52,18 @@ python3 backfill_missing_ctas.py --prefix INDN00 --sample-only --sample-records 
 
 O modo de amostra grava arquivos em `temp/samples/`, incluindo exemplos, perfil textual preliminar e perfil binario por offset. Use `--record-size N` se precisar testar um tamanho de registro especifico.
 
+Para o `INDN00.CTA`, que mistura blocos vazios/binarios com XML de NFe, use o profiler especifico:
+
+```bash
+python3 indn00_binary_parser.py --windows 96 --records-per-window 64 --max-text-samples 60
+```
+
+Ele nao grava no SQLite. Os relatorios saem em `temp/indn00/`:
+
+- `INDN00.binary_report.json`
+- `INDN00.text_samples.json`
+- `INDN00.nfe_samples.json`
+
 ## Verificacoes Rapidas
 
 ```bash
