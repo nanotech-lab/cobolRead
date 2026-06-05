@@ -44,6 +44,14 @@ python3 entety_engine.py
 
 Use o `--dry-run` do backfill antes de importar CTAs faltantes. Arquivos grandes, como `INDN00.CTA`, precisam de espaco livre suficiente antes da importacao.
 
+Para investigar um CTA grande sem gravar no SQLite:
+
+```bash
+python3 backfill_missing_ctas.py --prefix INDN00 --sample-only --sample-records 5000
+```
+
+O modo de amostra grava arquivos em `temp/samples/`, incluindo exemplos, perfil textual preliminar e perfil binario por offset. Use `--record-size N` se precisar testar um tamanho de registro especifico.
+
 ## Verificacoes Rapidas
 
 ```bash
@@ -58,4 +66,3 @@ PY
 ## Observacoes
 
 Os bancos SQLite, indices e artefatos gerados ficam fora do Git por serem grandes e reproduziveis. Para reconstruir o estado navegavel, gere novamente os perfis, relacionamentos e entidades depois de qualquer importacao nova.
-
