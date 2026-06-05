@@ -1,0 +1,61 @@
+# cobolRead
+
+Dashboard Flask para inventariar arquivos COBOL/CTA, importar registros para SQLite e navegar por cobertura, catalogo, perfis, entidades e relacionamentos.
+
+## Estado Atual
+
+- Banco principal: `dados.db`
+- Inventario: `inventory.json`
+- App local: `server.py`
+- Artefatos gerados: `profiles/`, `entities/`, `relationships/`
+- Compose da aplicacao: `compose.app.yml`
+- O `compose.yml` existente pertence ao RustDesk e foi mantido separado.
+
+## Execucao Local
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+python3 server.py
+```
+
+A aplicacao sobe em `http://0.0.0.0:8000`.
+
+## Execucao Com Docker
+
+```bash
+docker compose -f compose.app.yml up --build
+```
+
+O compose monta `dados.db`, `inventory.json`, `entities/`, `profiles/` e `relationships/` como volumes locais. Esses arquivos nao entram na imagem Docker.
+
+## Fluxo De Dados
+
+```bash
+python3 inventory_scan.py
+python3 cobol_schema_scanner.py
+python3 importer.py
+python3 backfill_missing_ctas.py --dry-run
+python3 profile_fields.py
+python3 relationship_engine.py
+python3 entety_engine.py
+```
+
+Use o `--dry-run` do backfill antes de importar CTAs faltantes. Arquivos grandes, como `INDN00.CTA`, precisam de espaco livre suficiente antes da importacao.
+
+## Verificacoes Rapidas
+
+```bash
+python3 -m py_compile *.py
+python3 - <<'PY'
+import server
+client = server.app.test_client()
+print(client.get('/api/summary').status_code)
+PY
+```
+
+## Observacoes
+
+Os bancos SQLite, indices e artefatos gerados ficam fora do Git por serem grandes e reproduziveis. Para reconstruir o estado navegavel, gere novamente os perfis, relacionamentos e entidades depois de qualquer importacao nova.
+

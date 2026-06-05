@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+
+<meta charset="utf-8">
+
+<title>{{ arquivo }}</title>
+
+<style>
+
+body {
+
+    font-family: Arial;
+    margin: 20px;
+    background: #f5f5f5;
+}
+
+h2 {
+
+    color: #333;
+}
+
+table {
+
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 12px;
+    background: white;
+}
+
+th, td {
+
+    border: 1px solid #ccc;
+    padding: 4px;
+    text-align: left;
+}
+
+th {
+
+    background: #222;
+    color: white;
+    position: sticky;
+    top: 0;
+}
+
+tr:nth-child(even) {
+
+    background: #f0f0f0;
+}
+
+.container {
+
+    overflow-x: auto;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h2>{{ arquivo }}</h2>
+
+<div class="container">
+
+<table>
+
+<thead>
+
+<tr>
+
+<th>ID</th>
+
+<th>Offset</th>
+
+{% for h in headers %}
+
+<th>{{ h }}</th>
+
+{% endfor %}
+
+<th>ASCII</th>
+
+</tr>
+
+</thead>
+
+<tbody>
+
+{% for r in registros %}
+
+<tr>
+
+<td>{{ r['id'] }}</td>
+
+<td>{{ r['offset'] }}</td>
+
+{% for i in range(1,11) %}
+
+<td>{{ r['campo' ~ i] }}</td>
+
+{% endfor %}
+
+<td>{{ r['ascii'] }}</td>
+
+</tr>
+
+{% endfor %}
+
+</tbody>
+
+</table>
+
+</div>
+
+</body>
+
+</html>

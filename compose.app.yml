@@ -1,0 +1,15 @@
+services:
+  cobol-read:
+    build:
+      context: .
+    container_name: cobol-read
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./dados.db:/srv/cobolRead/dados.db:ro
+      - ./inventory.json:/srv/cobolRead/inventory.json:ro
+      - ./entities:/srv/cobolRead/entities:ro
+      - ./profiles:/srv/cobolRead/profiles:ro
+      - ./relationships:/srv/cobolRead/relationships:ro
+    restart: unless-stopped
+

@@ -1,0 +1,173 @@
+<!-- ===================================================== -->
+<!-- templates/tabela.html -->
+<!-- ===================================================== -->
+
+<!DOCTYPE html>
+<html>
+
+<head>
+
+<meta charset="utf-8">
+
+<title>{{arquivo}}</title>
+
+<style>
+
+body{
+    font-family: Arial;
+    margin:20px;
+    background:#f5f5f5;
+}
+
+table{
+    width:100%;
+    border-collapse: collapse;
+    background:white;
+    font-size:12px;
+}
+
+th, td{
+    border:1px solid #ccc;
+    padding:6px;
+    text-align:left;
+}
+
+th{
+    background:#222;
+    color:white;
+}
+
+input{
+    padding:8px;
+    width:300px;
+}
+
+button{
+    padding:8px;
+}
+
+.paginacao{
+    margin-top:20px;
+    margin-bottom:20px;
+}
+
+.paginacao a{
+    margin-right:15px;
+    text-decoration:none;
+    color:#1565c0;
+    font-weight:bold;
+}
+
+.info{
+    margin-bottom:20px;
+}
+
+.ascii{
+    max-width:700px;
+    overflow:hidden;
+    white-space: nowrap;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>{{arquivo}}</h1>
+
+<div class="info">
+
+<b>Total registros:</b>
+{{total}}
+
+<br><br>
+
+<form>
+
+<input
+    type="text"
+    name="busca"
+    placeholder="Pesquisar"
+    value="{{busca}}">
+
+<button type="submit">
+
+Buscar
+
+</button>
+
+</form>
+
+</div>
+
+<div class="paginacao">
+
+{% if pagina > 1 %}
+
+<a href="?pagina={{pagina-1}}&busca={{busca}}">
+
+⬅ Anterior
+
+</a>
+
+{% endif %}
+
+Página {{pagina}} de {{total_paginas}}
+
+{% if pagina < total_paginas %}
+
+<a href="?pagina={{pagina+1}}&busca={{busca}}">
+
+Próxima ➡
+
+</a>
+
+{% endif %}
+
+</div>
+
+<table>
+
+<tr>
+
+<th>ID</th>
+<th>Offset</th>
+
+<th>Campo1</th>
+<th>Campo2</th>
+<th>Campo3</th>
+<th>Campo4</th>
+
+<th>ASCII</th>
+
+</tr>
+
+{% for r in registros %}
+
+<tr>
+
+<td>{{r['id']}}</td>
+
+<td>{{r['offset']}}</td>
+
+<td>{{r['campo1']}}</td>
+<td>{{r['campo2']}}</td>
+<td>{{r['campo3']}}</td>
+<td>{{r['campo4']}}</td>
+
+<td class="ascii">
+
+{{r['ascii']}}
+
+</td>
+
+</tr>
+
+{% endfor %}
+
+</table>
+
+</body>
+
+</ht
