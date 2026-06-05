@@ -64,6 +64,14 @@ Ele nao grava no SQLite. Os relatorios saem em `temp/indn00/`:
 - `INDN00.text_samples.json`
 - `INDN00.nfe_samples.json`
 
+Depois de validar o perfil, importe as NFes de forma incremental com o importador streaming:
+
+```bash
+python3 indn00_nfe_importer.py --reset --max-docs 200 --max-mb 1024 --chunk-mb 8
+```
+
+O importador cria as tabelas `nfe_headers` e `nfe_items`, sem gravar o XML bruto no banco. O limite padrao e de 200 documentos para evitar uma varredura completa acidental do arquivo de 13GB. Para carga completa, use `--max-docs 0` somente depois de confirmar espaco livre e estrategia de backup.
+
 ## Verificacoes Rapidas
 
 ```bash
