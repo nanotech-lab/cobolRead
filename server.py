@@ -213,6 +213,19 @@ def short_value(value, limit=80):
     return txt
 
 
+def format_decimal(value):
+
+    if value in ("", None):
+        return ""
+
+    try:
+        number = float(str(value).replace(",", "."))
+    except Exception:
+        return str(value)
+
+    return f"{number:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def normalize_text(text):
 
     if text is None:
@@ -829,11 +842,261 @@ def fetch_one(sql, params=()):
     return rows[0] if rows else None
 
 
+def digits_only(value):
+
+    return re.sub(r"\D", "", str(value or ""))
+
+
+def table_exists(table_name):
+
+    row = fetch_one(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    )
+
+    return row is not None
+
+
+def nfe_tables_available():
+
+    return table_exists("nfe_headers") and table_exists("nfe_items")
+
+
+def build_nfe_summary():
+
+    empty = {
+        "available": False,
+        "headers_total": 0,
+        "items_total": 0,
+        "emitentes_total": 0,
+        "destinatarios_total": 0,
+        "valor_total": 0.0,
+        "primeira_emissao": "",
+        "ultima_emissao": "",
+    }
+
+    if not nfe_tables_available():
+        return empty
+
+    row = fetch_one(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM nfe_headers) AS headers_total,
+            (SELECT COUNT(*) FROM nfe_items) AS items_total,
+            (
+                SELECT COUNT(DISTINCT emit_cnpj)
+                FROM nfe_headers
+                WHERE emit_cnpj IS NOT NULL AND emit_cnpj != ''
+            ) AS emitentes_total,
+            (
+                SELECT COUNT(DISTINCT dest_cnpj)
+                FROM nfe_headers
+                WHERE dest_cnpj IS NOT NULL AND dest_cnpj != ''
+            ) AS destinatarios_total,
+            (
+                SELECT COALESCE(SUM(CAST(REPLACE(valor_nf, ',', '.') AS REAL)), 0)
+                FROM nfe_headers
+                WHERE valor_nf IS NOT NULL AND valor_nf != ''
+            ) AS valor_total,
+            MIN(emissao) AS primeira_emissao,
+            MAX(emissao) AS ultima_emissao
+        FROM nfe_headers
+        """
+    )
+
+    if not row:
+        return empty
+
+    data = dict(row)
+    data["available"] = True
+    data["valor_total"] = float(data.get("valor_total") or 0)
+    data["primeira_emissao"] = data.get("primeira_emissao") or ""
+    data["ultima_emissao"] = data.get("ultima_emissao") or ""
+
+    return data
+
+
+def nfe_filter_params(args):
+
+    return {
+        "q": args.get("q", "").strip(),
+        "chave": args.get("chave", "").strip(),
+        "numero": args.get("numero", "").strip(),
+        "cnpj": args.get("cnpj", "").strip(),
+        "produto": args.get("produto", "").strip(),
+        "ncm": args.get("ncm", "").strip(),
+    }
+
+
+def build_nfe_where(filters):
+
+    where = []
+    params = []
+
+    q = filters.get("q", "")
+    if q:
+        like = f"%{q}%"
+        q_digits = digits_only(q)
+
+        q_where = [
+            "h.chave LIKE ?",
+            "h.numero_nf LIKE ?",
+            "h.serie LIKE ?",
+            "h.emit_nome LIKE ?",
+            "h.dest_nome LIKE ?",
+            "EXISTS ("
+            "SELECT 1 FROM nfe_items i "
+            "WHERE i.chave = h.chave "
+            "AND (i.c_prod LIKE ? OR i.x_prod LIKE ? OR i.ncm LIKE ?)"
+            ")",
+        ]
+        params.extend([like, like, like, like, like, like, like, like])
+
+        if q_digits:
+            digits_like = f"%{q_digits}%"
+            q_where.extend([
+                "h.emit_cnpj LIKE ?",
+                "h.dest_cnpj LIKE ?",
+                "h.chave LIKE ?",
+            ])
+            params.extend([digits_like, digits_like, digits_like])
+
+        where.append("(" + " OR ".join(q_where) + ")")
+
+    chave = filters.get("chave", "")
+    if chave:
+        key = digits_only(chave) or chave
+        where.append("h.chave LIKE ?")
+        params.append(f"%{key}%")
+
+    numero = filters.get("numero", "")
+    if numero:
+        where.append("h.numero_nf LIKE ?")
+        params.append(f"%{numero}%")
+
+    cnpj = filters.get("cnpj", "")
+    if cnpj:
+        cnpj_digits = digits_only(cnpj) or cnpj
+        where.append("(h.emit_cnpj LIKE ? OR h.dest_cnpj LIKE ?)")
+        params.extend([f"%{cnpj_digits}%", f"%{cnpj_digits}%"])
+
+    produto = filters.get("produto", "")
+    if produto:
+        like = f"%{produto}%"
+        where.append(
+            "EXISTS ("
+            "SELECT 1 FROM nfe_items i "
+            "WHERE i.chave = h.chave "
+            "AND (i.c_prod LIKE ? OR i.x_prod LIKE ?)"
+            ")"
+        )
+        params.extend([like, like])
+
+    ncm = filters.get("ncm", "")
+    if ncm:
+        ncm_value = digits_only(ncm) or ncm
+        where.append(
+            "EXISTS ("
+            "SELECT 1 FROM nfe_items i "
+            "WHERE i.chave = h.chave AND i.ncm LIKE ?"
+            ")"
+        )
+        params.append(f"%{ncm_value}%")
+
+    where_sql = "WHERE " + " AND ".join(where) if where else ""
+
+    return where_sql, params
+
+
+def query_nfes(filters, page, per_page):
+
+    if not nfe_tables_available():
+        return 0, []
+
+    where_sql, params = build_nfe_where(filters)
+
+    total_row = fetch_one(
+        f"SELECT COUNT(*) AS total FROM nfe_headers h {where_sql}",
+        params,
+    ) or {"total": 0}
+
+    total = int(total_row["total"])
+
+    rows = query_rows(
+        f"""
+        SELECT
+            h.chave,
+            h.numero_nf,
+            h.serie,
+            h.emissao,
+            h.natureza,
+            h.emit_cnpj,
+            h.emit_nome,
+            h.dest_cnpj,
+            h.dest_nome,
+            h.valor_nf,
+            h.start_record,
+            h.xml_chars,
+            (
+                SELECT COUNT(*)
+                FROM nfe_items i
+                WHERE i.chave = h.chave
+            ) AS item_count
+        FROM nfe_headers h
+        {where_sql}
+        ORDER BY h.emissao DESC, CAST(h.numero_nf AS INTEGER) DESC, h.id DESC
+        LIMIT ? OFFSET ?
+        """,
+        [*params, per_page, (page - 1) * per_page],
+    )
+
+    return total, rows
+
+
+def get_nfe_detail(chave):
+
+    key = digits_only(chave) or chave
+
+    header = fetch_one(
+        """
+        SELECT *
+        FROM nfe_headers
+        WHERE chave = ?
+        """,
+        (key,),
+    )
+
+    if not header:
+        return None, []
+
+    items = query_rows(
+        """
+        SELECT
+            n_item,
+            c_prod,
+            x_prod,
+            ncm,
+            cfop,
+            q_com,
+            u_com,
+            v_un_com,
+            v_prod
+        FROM nfe_items
+        WHERE chave = ?
+        ORDER BY n_item
+        """,
+        (key,),
+    )
+
+    return header, items
+
+
 def build_summary():
 
     inventory = inventory_ctas()
     inventory_all = inventory_files()
     db_files = db_file_names()
+    nfe_summary = build_nfe_summary()
 
     total_inventory = len(inventory)
     total_db_files = len(db_files)
@@ -876,6 +1139,7 @@ def build_summary():
         "db_files": db_files,
         "inventory": inventory,
         "inventory_all": inventory_all,
+        "nfe": nfe_summary,
         "external_db_hint": "Npgsql.dll presente nos schemas; sem string de conexão local encontrada",
     }
 
@@ -1026,6 +1290,7 @@ PAGE_TEMPLATE = """
       <a href="{{ url_for('cobertura') }}">Cobertura CTA</a>
       <a href="{{ url_for('catalogo') }}">Achados</a>
       <a href="{{ url_for('arquivos') }}">Arquivos</a>
+      <a href="{{ url_for('nfes') }}">NFes</a>
       <a href="{{ url_for('entidades') }}">Entidades</a>
       <a href="{{ url_for('search') }}">Busca</a>
       <span class="spacer"></span>
@@ -1135,6 +1400,12 @@ def home():
         + card("CTA carregados", s["db_loaded"], f"{s['db_loading']} em carregamento")
         + card("CTA faltando", s["cta_missing"], "Inventário sem entrada no SQLite")
         + card("Registros", f"{s['records_total']:,}".replace(",", "."), f"{s['records_files']} arquivos com dados")
+        + card(
+            "NFes",
+            f"{int(s['nfe']['headers_total']):,}".replace(",", "."),
+            f"{int(s['nfe']['items_total']):,} itens".replace(",", ".")
+            if s["nfe"]["available"] else "importador ainda não executado",
+        )
         + card("Profiles / Entidades", f"{s['profiles_total']} / {s['entities_total']}", f"{s['relationships_total']} relações")
         + "</div>"
     )
@@ -1145,6 +1416,7 @@ def home():
         '<div class="actions">'
         f'<a href="{url_for("cobertura")}">Ver cobertura CTA</a>'
         f'<a href="{url_for("arquivos")}">Explorar arquivos</a>'
+        f'<a href="{url_for("nfes")}">Consultar NFes</a>'
         f'<a href="{url_for("entidades")}">Explorar entidades</a>'
         f'<a href="{url_for("search")}">Buscar</a>'
         '</div>'
@@ -1718,6 +1990,183 @@ def arquivo_detail(nome):
     return render_page(info["nome"], "".join(body))
 
 
+@app.route("/nfes")
+def nfes():
+
+    summary = build_nfe_summary()
+
+    if not summary["available"]:
+        body = []
+        body.append("<h1 class='title'>NFes</h1>")
+        body.append(
+            "<p class='subtitle'>"
+            "As tabelas `nfe_headers` e `nfe_items` ainda não existem no SQLite."
+            "</p>"
+        )
+        body.append(
+            '<div class="panel section">'
+            "<h2>Importação</h2>"
+            "<pre class='mono'>python3 indn00_nfe_importer.py --reset --max-docs 200 --max-mb 1024 --chunk-mb 8</pre>"
+            "</div>"
+        )
+
+        return render_page("NFes", "".join(body))
+
+    page = qint(request.args.get("page", 1), 1, 1)
+    per_page = qint(request.args.get("per_page", 50), 50, 10, 200)
+    filters = nfe_filter_params(request.args)
+    total, rows = query_nfes(filters, page, per_page)
+
+    body = []
+    body.append("<h1 class='title'>NFes</h1>")
+    body.append(
+        "<p class='subtitle'>"
+        "Consulta estruturada das notas extraídas do `INDN00.CTA`."
+        "</p>"
+    )
+
+    body.append(
+        '<div class="grid">'
+        + card("Notas", f"{int(summary['headers_total']):,}".replace(",", "."))
+        + card("Itens", f"{int(summary['items_total']):,}".replace(",", "."))
+        + card("Emitentes", f"{int(summary['emitentes_total']):,}".replace(",", "."))
+        + card("Destinatários", f"{int(summary['destinatarios_total']):,}".replace(",", "."))
+        + card("Valor total", format_decimal(summary["valor_total"]))
+        + "</div>"
+    )
+
+    body.append(
+        '<div class="panel section">'
+        "<h2>Filtro</h2>"
+        f'<form class="searchbox" method="get">'
+        f'<input name="q" value="{escape(filters["q"])}" placeholder="Busca geral">'
+        f'<input name="chave" value="{escape(filters["chave"])}" placeholder="Chave">'
+        f'<input name="numero" value="{escape(filters["numero"])}" placeholder="Número NF">'
+        f'<input name="cnpj" value="{escape(filters["cnpj"])}" placeholder="CNPJ">'
+        f'<input name="produto" value="{escape(filters["produto"])}" placeholder="Produto">'
+        f'<input name="ncm" value="{escape(filters["ncm"])}" placeholder="NCM">'
+        f'<input name="per_page" value="{per_page}" type="number" min="10" max="200" style="min-width:120px">'
+        '<button type="submit">Filtrar</button>'
+        '</form>'
+        "</div>"
+    )
+
+    body.append(
+        '<div class="panel section">'
+        "<h2>Resultados</h2>"
+        + pagination_links(
+            url_for("nfes"),
+            page,
+            per_page,
+            total,
+            {**filters, "per_page": per_page},
+        )
+        + table(
+            ["Chave", "NF", "Emissão", "Emitente", "Destinatário", "Valor", "Itens"],
+            [
+                [
+                    f'<a class="mono" href="{url_for("nfe_detail", chave=row["chave"])}">{escape(row["chave"])}</a>',
+                    f'{escape(str(row["numero_nf"] or ""))}/{escape(str(row["serie"] or ""))}',
+                    escape(short_value(row["emissao"], 24)),
+                    (
+                        f'<span class="mono">{escape(short_value(row["emit_cnpj"], 24))}</span>'
+                        f'<br><span class="muted">{escape(short_value(row["emit_nome"], 60))}</span>'
+                    ),
+                    (
+                        f'<span class="mono">{escape(short_value(row["dest_cnpj"], 24))}</span>'
+                        f'<br><span class="muted">{escape(short_value(row["dest_nome"], 60))}</span>'
+                    ),
+                    escape(format_decimal(row["valor_nf"])),
+                    escape(str(row["item_count"])),
+                ]
+                for row in rows
+            ],
+        )
+        + "</div>"
+    )
+
+    return render_page("NFes", "".join(body))
+
+
+@app.route("/nfes/<chave>")
+def nfe_detail(chave):
+
+    header, items = get_nfe_detail(chave)
+
+    if not header:
+        return render_page(
+            "NFe não encontrada",
+            f"<h1 class='title'>NFe não encontrada</h1><p class='subtitle mono'>{escape(chave)}</p>",
+        ), 404
+
+    body = []
+    body.append(f"<h1 class='title'>NFe {escape(header['numero_nf'] or '')}</h1>")
+    body.append(
+        f"<p class='subtitle mono'>{escape(header['chave'])}</p>"
+    )
+
+    body.append(
+        '<div class="grid">'
+        + card("Série", header["serie"] or "")
+        + card("Emissão", short_value(header["emissao"], 32))
+        + card("Valor", format_decimal(header["valor_nf"]))
+        + card("Itens", len(items))
+        + card("Registro", header["start_record"] or "")
+        + "</div>"
+    )
+
+    body.append(
+        '<div class="panel section">'
+        "<h2>Cabeçalho</h2>"
+        + table(
+            ["Campo", "Valor"],
+            [
+                ["Natureza", escape(header["natureza"] or "")],
+                ["Emitente CNPJ", f'<span class="mono">{escape(header["emit_cnpj"] or "")}</span>'],
+                ["Emitente", escape(header["emit_nome"] or "")],
+                ["Destinatário CNPJ", f'<span class="mono">{escape(header["dest_cnpj"] or "")}</span>'],
+                ["Destinatário", escape(header["dest_nome"] or "")],
+                ["Arquivo", f'<span class="mono">{escape(header["source_file"] or "")}</span>'],
+                ["Offset", f'<span class="mono">{escape(str(header["start_offset"] or ""))}</span>'],
+                ["XML chars", f'<span class="mono">{escape(str(header["xml_chars"] or ""))}</span>'],
+            ],
+        )
+        + '<div class="actions">'
+        f'<a href="{url_for("nfes", cnpj=header["emit_cnpj"] or "")}">NFes do emitente</a>'
+        f'<a href="{url_for("nfes", cnpj=header["dest_cnpj"] or "")}">NFes do destinatário</a>'
+        '</div>'
+        "</div>"
+    )
+
+    body.append(
+        '<div class="panel section">'
+        "<h2>Itens</h2>"
+        + table(
+            ["Item", "Código", "Produto", "NCM", "CFOP", "Qtd", "Un", "Vl. unit", "Vl. prod"],
+            [
+                [
+                    escape(str(item["n_item"] or "")),
+                    f'<span class="mono">{escape(item["c_prod"] or "")}</span>',
+                    escape(item["x_prod"] or ""),
+                    (
+                        f'<a class="mono" href="{url_for("nfes", ncm=item["ncm"] or "")}">'
+                        f'{escape(item["ncm"] or "")}</a>'
+                    ),
+                    escape(item["cfop"] or ""),
+                    escape(item["q_com"] or ""),
+                    escape(item["u_com"] or ""),
+                    escape(format_decimal(item["v_un_com"])),
+                    escape(format_decimal(item["v_prod"])),
+                ]
+                for item in items
+            ],
+        )
+        + "</div>"
+    )
+
+    return render_page(f"NFe {header['chave']}", "".join(body))
+
+
 @app.route("/entidades")
 def entidades():
 
@@ -2180,10 +2629,55 @@ def api_summary():
         "relationships_total": s["relationships_total"],
         "primary_keys_total": s["primary_keys_total"],
         "modules_total": s["modules_total"],
+        "nfe": s["nfe"],
         "external_db_hint": s["external_db_hint"],
     }
 
     return jsonify(payload)
+
+
+@app.route("/api/nfes")
+def api_nfes():
+
+    summary = build_nfe_summary()
+
+    if not summary["available"]:
+        return jsonify({
+            "available": False,
+            "total": 0,
+            "page": 1,
+            "per_page": 0,
+            "rows": [],
+        })
+
+    page = qint(request.args.get("page", 1), 1, 1)
+    per_page = qint(request.args.get("per_page", 50), 50, 10, 200)
+    filters = nfe_filter_params(request.args)
+    total, rows = query_nfes(filters, page, per_page)
+
+    return jsonify({
+        "available": True,
+        "summary": summary,
+        "filters": filters,
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "rows": [dict(row) for row in rows],
+    })
+
+
+@app.route("/api/nfes/<chave>")
+def api_nfe_detail(chave):
+
+    header, items = get_nfe_detail(chave)
+
+    if not header:
+        return jsonify({"error": "NFe nao encontrada", "chave": chave}), 404
+
+    return jsonify({
+        "header": dict(header),
+        "items": [dict(item) for item in items],
+    })
 
 
 @app.route("/api/arquivo/<path:nome>/registros")

@@ -72,6 +72,12 @@ python3 indn00_nfe_importer.py --reset --max-docs 200 --max-mb 1024 --chunk-mb 8
 
 O importador cria as tabelas `nfe_headers` e `nfe_items`, sem gravar o XML bruto no banco. O limite padrao e de 200 documentos para evitar uma varredura completa acidental do arquivo de 13GB. Para carga completa, use `--max-docs 0` somente depois de confirmar espaco livre e estrategia de backup.
 
+Com as tabelas criadas, a aplicacao expõe consulta estruturada de NFes:
+
+- UI: `http://0.0.0.0:8000/nfes`
+- API lista: `http://0.0.0.0:8000/api/nfes?produto=TUBAINA`
+- API detalhe: `http://0.0.0.0:8000/api/nfes/<chave>`
+
 ## Verificacoes Rapidas
 
 ```bash
