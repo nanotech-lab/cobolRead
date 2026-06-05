@@ -270,6 +270,52 @@ def create_tables(conn: sqlite3.Connection, reset: bool) -> None:
     conn.commit()
 
 
+def table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+
+    return row is not None
+
+
+def resolve_resume_offset(
+    db_path: Path,
+    source_file: str,
+    overlap_bytes: int,
+    record_size: int,
+) -> int:
+    if not db_path.exists():
+        return 0
+
+    conn = sqlite3.connect(db_path)
+
+    try:
+        if not table_exists(conn, "nfe_headers"):
+            return 0
+
+        row = conn.execute(
+            """
+            SELECT MAX(start_offset)
+            FROM nfe_headers
+            WHERE source_file = ?
+            """,
+            (source_file,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row or row[0] is None:
+        return 0
+
+    start_offset = max(0, int(row[0]) - overlap_bytes)
+
+    if record_size > 0:
+        start_offset = (start_offset // record_size) * record_size
+
+    return start_offset
+
+
 def insert_document(
     conn: sqlite3.Connection,
     header: dict,
@@ -377,12 +423,16 @@ def iter_nfe_documents(
     tail_limit: int,
     max_docs: int,
     max_bytes: int,
+    start_offset: int,
     stats: ImportStats,
 ):
     buffer = ""
-    buffer_offset = 0
+    buffer_offset = start_offset
 
     with source_path.open("rb") as f:
+        if start_offset:
+            f.seek(start_offset)
+
         while True:
             if max_bytes and stats.bytes_read >= max_bytes:
                 break
@@ -424,9 +474,9 @@ def iter_nfe_documents(
                 doc_text = buffer[start:end]
                 start_offset = buffer_offset + start
 
+                stats.docs_seen += 1
                 yield start_offset, doc_text
 
-                stats.docs_seen += 1
                 buffer_offset += end
                 buffer = buffer[end:]
 
@@ -442,6 +492,7 @@ def import_nfes(
     tail_limit: int,
     max_docs: int,
     max_bytes: int,
+    start_offset: int,
     commit_every: int,
     reset: bool,
     dry_run: bool,
@@ -461,6 +512,7 @@ def import_nfes(
             tail_limit,
             max_docs,
             max_bytes,
+            start_offset,
             stats,
         ):
             header = extract_header(doc_text, start_offset, record_size)
@@ -488,7 +540,8 @@ def import_nfes(
                         f"docs={stats.docs_seen} "
                         f"headers={stats.headers_inserted} "
                         f"items={stats.items_inserted} "
-                        f"lidos_mb={stats.bytes_read / 1024 / 1024:.1f}"
+                        f"lidos_mb={stats.bytes_read / 1024 / 1024:.1f}",
+                        flush=True,
                     )
 
     finally:
@@ -519,6 +572,10 @@ def main() -> None:
     parser.add_argument("--record-size", type=int, default=DEFAULT_RECORD_SIZE)
     parser.add_argument("--chunk-mb", type=int, default=DEFAULT_CHUNK_MB)
     parser.add_argument("--tail-mb", type=int, default=DEFAULT_TAIL_MB)
+    parser.add_argument("--start-offset", type=int, default=0)
+    parser.add_argument("--start-mb", type=int, default=0)
+    parser.add_argument("--resume-from-db", action="store_true")
+    parser.add_argument("--overlap-mb", type=int, default=1)
     parser.add_argument(
         "--max-docs",
         type=int,
@@ -547,14 +604,29 @@ def main() -> None:
     max_docs = max(args.max_docs, 0)
     max_bytes = max(args.max_mb, 0) * 1024 * 1024
     commit_every = max(args.commit_every, 1)
+    overlap_bytes = max(args.overlap_mb, 0) * 1024 * 1024
 
-    print("[+] INDN00 NFe importer")
-    print(f"[+] fonte: {source_path}")
-    print(f"[+] banco: {db_path}")
-    print(f"[+] record_size: {args.record_size}")
-    print(f"[+] max_docs: {max_docs or 'sem limite'}")
-    print(f"[+] max_mb: {args.max_mb or 'sem limite'}")
-    print(f"[+] dry_run: {args.dry_run}")
+    if args.resume_from_db:
+        start_offset = resolve_resume_offset(
+            db_path,
+            source_path.name,
+            overlap_bytes,
+            args.record_size,
+        )
+    else:
+        start_offset = max(
+            max(args.start_offset, 0),
+            max(args.start_mb, 0) * 1024 * 1024,
+        )
+
+    print("[+] INDN00 NFe importer", flush=True)
+    print(f"[+] fonte: {source_path}", flush=True)
+    print(f"[+] banco: {db_path}", flush=True)
+    print(f"[+] record_size: {args.record_size}", flush=True)
+    print(f"[+] start_offset: {start_offset}", flush=True)
+    print(f"[+] max_docs: {max_docs or 'sem limite'}", flush=True)
+    print(f"[+] max_mb: {args.max_mb or 'sem limite'}", flush=True)
+    print(f"[+] dry_run: {args.dry_run}", flush=True)
 
     stats = import_nfes(
         source_path=source_path,
@@ -564,21 +636,22 @@ def main() -> None:
         tail_limit=tail_limit,
         max_docs=max_docs,
         max_bytes=max_bytes,
+        start_offset=start_offset,
         commit_every=commit_every,
         reset=args.reset,
         dry_run=args.dry_run,
     )
 
-    print("=" * 70)
-    print("[+] IMPORTACAO FINALIZADA")
-    print(f"[+] bytes_lidos: {stats.bytes_read}")
-    print(f"[+] docs_encontrados: {stats.docs_seen}")
-    print(f"[+] docs_com_chave: {stats.docs_with_key}")
-    print(f"[+] docs_ignorados_sem_chave: {stats.docs_skipped}")
-    print(f"[+] headers_inseridos: {stats.headers_inserted}")
-    print(f"[+] headers_duplicados: {stats.headers_duplicated}")
-    print(f"[+] itens_inseridos: {stats.items_inserted}")
-    print(f"[+] itens_duplicados: {stats.items_duplicated}")
+    print("=" * 70, flush=True)
+    print("[+] IMPORTACAO FINALIZADA", flush=True)
+    print(f"[+] bytes_lidos: {stats.bytes_read}", flush=True)
+    print(f"[+] docs_encontrados: {stats.docs_seen}", flush=True)
+    print(f"[+] docs_com_chave: {stats.docs_with_key}", flush=True)
+    print(f"[+] docs_ignorados_sem_chave: {stats.docs_skipped}", flush=True)
+    print(f"[+] headers_inseridos: {stats.headers_inserted}", flush=True)
+    print(f"[+] headers_duplicados: {stats.headers_duplicated}", flush=True)
+    print(f"[+] itens_inseridos: {stats.items_inserted}", flush=True)
+    print(f"[+] itens_duplicados: {stats.items_duplicated}", flush=True)
 
 
 if __name__ == "__main__":

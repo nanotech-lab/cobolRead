@@ -70,7 +70,15 @@ Depois de validar o perfil, importe as NFes de forma incremental com o importado
 python3 indn00_nfe_importer.py --reset --max-docs 200 --max-mb 1024 --chunk-mb 8
 ```
 
-O importador cria as tabelas `nfe_headers` e `nfe_items`, sem gravar o XML bruto no banco. O limite padrao e de 200 documentos para evitar uma varredura completa acidental do arquivo de 13GB. Para carga completa, use `--max-docs 0` somente depois de confirmar espaco livre e estrategia de backup.
+O importador cria as tabelas `nfe_headers` e `nfe_items`, sem gravar o XML bruto no banco. O limite padrao e de 200 documentos para evitar uma varredura completa acidental do arquivo de 13GB.
+
+Para continuar em lotes, use a retomada pelo maior `start_offset` ja salvo no banco:
+
+```bash
+python3 indn00_nfe_importer.py --resume-from-db --max-docs 1000 --max-mb 256 --chunk-mb 16 --commit-every 250
+```
+
+O `--resume-from-db` volta 1MB por padrao para cobrir XMLs cortados na borda; duplicatas sao ignoradas por chave. Para carga completa, use `--max-docs 0` somente depois de confirmar espaco livre e estrategia de backup.
 
 Com as tabelas criadas, a aplicacao expõe consulta estruturada de NFes:
 
